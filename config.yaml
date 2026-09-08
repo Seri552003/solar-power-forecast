@@ -1,0 +1,44 @@
+# Central configuration for the solar-power-forecast pipeline.
+# Referenced by src/utils.py and every module in src/.
+
+project:
+  name: solar-power-forecast
+  random_seed: 42
+
+paths:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  model_dir: "models"
+  figures_dir: "reports/figures"
+
+# Raw filenames expected in data/raw/, as downloaded from:
+# https://www.kaggle.com/datasets/anikannal/solar-power-generation-data
+data:
+  plants:
+    - name: plant_1
+      generation_file: "Plant_1_Generation_Data.csv"
+      weather_file: "Plant_1_Weather_Sensor_Data.csv"
+    - name: plant_2
+      generation_file: "Plant_2_Generation_Data.csv"
+      weather_file: "Plant_2_Weather_Sensor_Data.csv"
+  # Which plant to use for the main train/test pipeline (the other can be used
+  # later for a cross-plant generalization check — see README > What I'd add).
+  primary_plant: plant_1
+  train_test_split_date: "2020-06-11"   # everything before = train, after = test
+
+features:
+  lag_steps: [1, 4, 96]          # in units of 15-min timesteps (96 * 15min = 24h)
+  rolling_windows_steps: [4, 12] # 1h, 3h
+
+model:
+  point_forecast:
+    algorithm: lightgbm
+    objective: regression
+  quantile_regression:
+    algorithm: lightgbm
+    objective: quantile
+    quantiles: [0.05, 0.50, 0.95]   # extend to [0.05, 0.10, 0.25, 0.5, 0.75, 0.90, 0.95] if time allows
+
+evaluation:
+  target_interval_coverage: 0.90
+  clear_sky_irradiation_threshold: 0.6   # normalized irradiation >= this -> "clear", else "cloudy"
