@@ -1,19 +1,18 @@
 """
 utils.py
 ========
-Week 1 deliverable.
-
-Shared helpers used across the project: config loading, logging setup, and
-repo-relative path resolution. Keeping this in one place means every other
-module (data_loader.py, features.py, train_*.py, evaluation.py) configures
-itself the same way instead of re-implementing path/config handling.
+Shared helpers used across the project: config loading, logging setup,
+repo-relative path resolution and small JSON/IO helpers. Keeping this in one
+place means every other module configures itself the same way.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -27,8 +26,8 @@ def load_config(config_path: Path = CONFIG_PATH) -> dict:
 
 
 def get_path(relative_path: str) -> Path:
-    """Resolve a path from config.yaml (e.g. config['paths']['raw_dir'])
-    relative to the repo root, creating parent directories if needed."""
+    """Resolve a directory path from config.yaml (e.g. config['paths']['raw_dir'])
+    relative to the repo root, creating it if needed."""
     path = REPO_ROOT / relative_path
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -41,6 +40,28 @@ def setup_logging(name: str) -> logging.Logger:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     return logging.getLogger(name)
+
+
+def _to_builtin(obj):
+    """Make numpy scalars/arrays JSON-serialisable."""
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        return float(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serialisable")
+
+
+def save_json(obj: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=2, default=_to_builtin)
+
+
+def load_json(path: Path) -> dict:
+    with open(path) as f:
+        return json.load(f)
 
 
 if __name__ == "__main__":

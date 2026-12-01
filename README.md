@@ -1,190 +1,213 @@
 # ☀️ Solar Power Forecasting with Calibrated Uncertainty Estimates
 
-> Most tutorials predict a single "expected output" number for solar power. This project goes one step further: it also asks **how confident should we be in that number**, and checks — honestly, with real held-out data — whether that confidence is actually justified.
+> Most tutorials predict a single "expected output" number for solar power. This project goes one step further: it also asks **how confident should we be in that number**, and checks — honestly, on held-out data — whether that confidence is actually justified.
 
+[![tests](https://github.com/seri552003/solar-power-forecast/actions/workflows/tests.yml/badge.svg)](https://github.com/seri552003/solar-power-forecast/actions/workflows/tests.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+![1-hour-ahead forecast with 90% prediction interval on the held-out test week](reports/figures/forecast_vs_actual.png)
 
 ---
 
 ## Table of Contents
 
 - [Problem statement](#problem-statement)
-- [Results](#results)
-- [Demo](#demo)
-- [Tech stack](#tech-stack)
-- [Repository structure](#repository-structure)
+- [Headline results](#headline-results)
+- [Results in detail](#results-in-detail)
+- [Interactive dashboard](#interactive-dashboard)
 - [Getting started](#getting-started)
 - [Methodology](#methodology)
-- [What I'd add with more time](#what-id-add-with-more-time)
-- [Development timeline](#development-timeline)
+- [Repository structure](#repository-structure)
+- [Tech stack](#tech-stack)
+- [Limitations & what I'd add with more time](#limitations--what-id-add-with-more-time)
 - [License](#license)
 
 ---
 
 ## Problem statement
 
-Grid operators and plant owners don't just want to know *how much* solar power a plant will produce in the next hour — they need to know *how sure* to be about that number, because that determines how much backup/reserve capacity to keep available. A point forecast that's off by 5% on a clear day and off by 30% on a cloudy day is a very different (and more useful) piece of information than a single blended "average error" statistic.
+Grid operators and plant owners don't just want to know *how much* solar power a plant will produce in the next hour — they need to know *how sure* to be about that number, because that determines how much reserve capacity to keep available. A forecast that's off by 5% on a clear day and 30% on a cloudy day is a very different (and more useful) piece of information than a single blended "average error".
 
-This project builds:
-1. A **point forecast model** (LightGBM) predicting short-horizon AC power output from weather-sensor readings and time features.
-2. A **quantile regression layer** on top of it, producing a full prediction interval (not just one number) for every forecast.
-3. A **calibration check** — do the 90% intervals actually contain the true value 90% of the time on held-out data?
-4. An **error breakdown by weather condition** (clear vs. cloudy), because aggregate accuracy hides exactly the failure mode that matters operationally.
-5. A small **interactive Streamlit demo** to explore forecasts and intervals over the test period.
+This project builds, for **two solar plants** at **15-minute resolution**:
 
-## Results
+1. A **1-hour-ahead point forecast** (LightGBM, tuned with `RandomizedSearchCV`) of plant AC output from generation history, weather-sensor readings and time features — benchmarked against persistence, smart persistence and linear regression.
+2. **SHAP** explanations to check the model relies on physically sensible drivers.
+3. **Quantile regression** (LightGBM, pinball loss) producing 50% / 80% / 90% prediction intervals for every forecast.
+4. A **calibration check** — do the 90% intervals contain the truth 90% of the time on held-out data? — plus a conformal (CQR) variant for comparison.
+5. An **error breakdown by weather regime** (clear / partly cloudy / overcast).
+6. An **interactive Streamlit dashboard** to explore forecasts, uncertainty bands, regime errors and trends.
 
-> **Note:** the table below is the results template this README ships with. Replace the bracketed placeholders with your own numbers after running `src/train_point_model.py` and `src/train_quantile_model.py` on your train/test split — don't reuse these placeholders as if they were real results.
+## Headline results
 
-**Point forecast vs. baselines** (MAE reported as % of the plant's maximum observed AC output in the training period)
+Held-out test week: **11–17 June 2020**, both plants, daylight steps only (703 forecasts). All errors are **% of plant capacity**. Nothing from the test week was used for training, tuning or calibration.
 
-| Model | MAE | RMSE | R² |
-|---|---|---|---|
-| Persistence (naive, last observed value) | `[X]%` | `[X]%` | `[X]` |
-| Linear regression | `[X]%` | `[X]%` | `[X]` |
-| **LightGBM (tuned)** | `[X]%` | `[X]%` | `[X]` |
+| | |
+|---|---|
+| **Point forecast MAE** (LightGBM, 1 h ahead) | **9.1%** of capacity (4.8% incl. night hours) |
+| **Improvement over persistence** | **36% lower MAE** (persistence: 14.2%) |
+| **90% prediction interval, empirical coverage** | **89.5%** (Plant 1: 89.9%, Plant 2: 89.1%) |
+| **Overcast vs. clear-sky error** | **1.5×** higher MAE under overcast skies |
+| **Tuning** | `RandomizedSearchCV`, 40 candidates × 4 time-ordered folds: CV MAE 9.73% → 9.49% |
 
-**Calibration of the 90% prediction interval** (quantile regression, 5th–95th percentile)
+## Results in detail
 
-| Nominal coverage | Empirical coverage on test set | Mean interval width |
-|---|---|---|
-| 90% | `[X]%` | `[X]%` |
+### Point forecast vs. baselines
 
-**Error by weather condition**
+| Model | MAE | RMSE | R² | Skill vs persistence |
+|---|---|---|---|---|
+| Persistence (output in 1 h = output now) | 14.2% | 17.7% | 0.398 | — |
+| Smart persistence (clear-sky-index persistence) | 10.6% | 14.9% | 0.574 | +25.3% |
+| Linear regression (same features) | 9.1% | 12.7% | 0.688 | +35.5% |
+| **LightGBM (tuned)** | **9.1%** | 12.8% | 0.684 | **+36.0%** |
 
-| Condition (by irradiation) | MAE | Notes |
-|---|---|---|
-| Clear / high irradiation | `[X]%` | Easiest regime |
-| Cloudy / variable irradiation | `[X]%` | `[N]x` higher error than clear days |
+Honest reading: both learned models beat the naive baselines by a wide margin, but on this small dataset (27 training days) **LightGBM and linear regression are statistically tied** — in time-series CV as well as on the test week. Most of the 1-hour-ahead signal is the clear-sky profile × current cloudiness, which is close to linear. LightGBM's advantage in this project is that the *same* model family gives well-calibrated **quantile** forecasts, and its errors are more regime-aware (see below).
 
-Once filled in, this section is your CV evidence: *"Built a solar power forecasting model with quantile-regression uncertainty estimates; achieved [X]% MAE, [Y]% empirical coverage on 90% intervals, and identified [N]x higher error on cloudy vs. clear days."*
+### Explainability (SHAP)
 
-## Demo
+![SHAP summary](reports/figures/shap_summary.png)
 
-`app/dashboard.py` (Streamlit) lets you pick a date range from the test period and see: the actual power output, the point forecast, and the shaded 90% prediction interval, plus a small panel showing whether that day was correctly "inside" its own interval.
+The top drivers are the clear-sky power/irradiation profile at the target time, smart persistence (current cloudiness projected forward), time of day, yesterday's output at the target time and current output/irradiation — exactly the physically expected ones. No spurious feature (e.g. plant ID) carries meaningful weight.
 
-## Tech stack
+### Prediction-interval calibration
 
-- **Language:** Python 3.10+
-- **Data handling:** `pandas`, `numpy`
-- **Modeling:** `lightgbm` (point forecast **and** quantile/pinball-loss regression for uncertainty), `scikit-learn` (baseline linear regression, `RandomizedSearchCV` for hyperparameter tuning, train/test splitting)
-- **Explainability:** `shap` (feature importance for the LightGBM point-forecast model)
-- **Evaluation:** custom calibration code (empirical coverage, reliability plot) in `src/evaluation.py`
-- **Visualization:** `matplotlib`, `seaborn`
-- **Demo/deployment:** `streamlit`
-- **Testing:** `pytest`
-- **Config:** a single `config.yaml`, no secrets or API keys required — the dataset is a static public download
+<img src="reports/figures/reliability_diagram.png" width="380" align="right" alt="Reliability diagram">
 
-This project deliberately does **not** use any external paid API (no LLM calls, no live weather API) — every step runs offline once the dataset is downloaded, which keeps it fully reproducible for anyone reviewing your CV/GitHub.
+| Nominal | Quantile regression coverage | Mean width | Conformal (CQR) coverage | Mean width |
+|---|---|---|---|---|
+| **90%** | **89.5%** | 36.4% | 94.9% | 42.5% |
+| 80% | 78.0% | 27.6% | 81.7% | 28.6% |
+| 50% | 50.1% | 14.6% | 51.9% | 15.2% |
+
+The raw LightGBM quantile intervals are well calibrated at every level (within 2 points of nominal). The conformal (CQR) correction, calibrated on the last 5 training days, *over*-covers: those calibration days were cloudier than the test week, so it widened the intervals more than needed. This is a useful lesson — conformal guarantees assume exchangeability, which weather time series don't strictly satisfy — so plain quantile regression is the primary method (switchable in `config.yaml`).
+
+<br clear="right"/>
+
+### Error by weather regime
+
+<img src="reports/figures/error_by_regime.png" width="460" align="right" alt="Error by weather regime">
+
+| Regime (clear-sky index at target time) | Share | Persistence MAE | LightGBM MAE | 90% coverage |
+|---|---|---|---|---|
+| Clear (kt ≥ 0.8) | 12% | 17.2% | **7.5%** | 86.3% |
+| Partly cloudy | 69% | 15.3% | **10.0%** | 92.2% |
+| Overcast (kt < 0.4) | 19% | 13.3% | **11.5%** | 78.3% |
+
+- LightGBM error is **1.5× higher under overcast skies** than clear skies — the failure mode that aggregate metrics hide.
+- Persistence shows the *opposite* pattern: its worst regime is clear skies, because on a clear day the morning/evening ramp makes "same as now" systematically wrong an hour later. LightGBM, which knows the clear-sky profile, cuts that error by 56%.
+- Interval coverage drops to 78% under overcast conditions: the intervals are slightly over-confident exactly when the weather is worst — the obvious next thing to fix (see limitations).
+
+<br clear="right"/>
+
+## Interactive dashboard
+
+```bash
+streamlit run app/dashboard.py
+```
+
+The dashboard reads the committed artefacts in `reports/`, so it runs without downloading data or retraining. Pick a plant, date range, interval level (50/80/90%) and interval method (quantile vs. conformal), then explore:
+
+- **Forecast** — actual vs. LightGBM forecast with the shaded prediction band, optional baseline overlays, per-day summary table.
+- **Uncertainty** — reliability diagram, coverage and interval width by hour of day.
+- **Weather regimes** — MAE per model and coverage per regime.
+- **Trends** — daily MAE trend, daily energy actual vs. forecast, rolling interval coverage.
+- **Model & features** — SHAP importance, overall metrics, `RandomizedSearchCV` summary and best hyperparameters.
+
+## Getting started
+
+```bash
+# 1. Clone and enter the repo
+git clone https://github.com/seri552003/solar-power-forecast.git
+cd solar-power-forecast
+
+# 2. Set up the environment (Python 3.10+)
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# 3. Just look at the results — no data needed
+streamlit run app/dashboard.py
+
+# 4. Reproduce everything from scratch
+#    Download "Solar Power Generation Data" from Kaggle:
+#    https://www.kaggle.com/datasets/anikannal/solar-power-generation-data
+#    and put the 4 CSVs (Plant_1_Generation_Data.csv, Plant_1_Weather_Sensor_Data.csv,
+#    Plant_2_Generation_Data.csv, Plant_2_Weather_Sensor_Data.csv) in data/raw/
+python -m src.pipeline          # or: make all   (~2 min on a laptop)
+
+# 5. Run the tests (synthetic data, no download needed)
+pytest -q
+```
+
+Individual steps: `python -m src.data_loader`, `src.features`, `src.baselines`, `src.train_point_model`, `src.train_quantile_model`, `src.evaluation`.
+
+## Methodology
+
+**Data.** [Solar Power Generation Data (Kaggle)](https://www.kaggle.com/datasets/anikannal/solar-power-generation-data): 34 days (15 May – 17 June 2020) of 15-minute generation data from 22 inverters at each of two plants, plus plant-level weather-sensor readings (ambient temperature, module temperature, irradiation). `src/data_loader.py` handles the dataset's inconsistent date formats, sums inverter `AC_POWER` to plant level, and **rescales timestamps where some inverters failed to report** (≈900 such timestamps at Plant 2) so logging gaps don't look like generation dips.
+
+**Forecasting task.** At each 15-minute origin *t*, predict plant AC output at *t* + 1 hour using only information available at *t*. Target is normalised by plant capacity (max training-period output), so both plants share one model with a plant-ID feature. Target-time weather is **not** used as an input — that would be a nowcast with leakage, not a forecast.
+
+**Features** (`src/features.py`). Built on a regular 15-min grid so lags are never silently misaligned by missing rows:
+lagged power and irradiation (0, 15, 30 min, 1 h, 2 h, 24 h), module/ambient temperature, ramps, 1 h / 3 h rolling means and standard deviations, current clear-sky index and its recent level/variability (a cloudiness signal), yesterday's output at the target time, an empirical **clear-sky profile** (95th percentile of training-period output per time-of-day slot) at the target time, smart persistence, and cyclic time-of-day encoding. Capacity and clear-sky profiles are fitted on training data only; unit tests guard against look-ahead leakage.
+
+**Validation.** Strict time-based split: train on 15 May – 10 June, test on 11 – 17 June. Metrics are reported on daylight steps (night output is trivially zero and would flatter every model), as MAE / RMSE in % of plant capacity.
+
+**Point forecast** (`src/train_point_model.py`). LightGBM tuned with `RandomizedSearchCV` (40 candidates over leaves, learning rate, trees, min child samples, subsampling, L2, and L2-vs-L1 objective) with an expanding-window `TimeSeriesSplit` (4 folds), scored by MAE. Forecasts are clipped to a physical ceiling (1.1 × the highest training output at that time of day). SHAP `TreeExplainer` on the test set checks feature reliance.
+
+**Uncertainty** (`src/train_quantile_model.py`). One LightGBM model per quantile (5, 10, 25, 50, 75, 90, 95%) with `objective="quantile"`, reusing the tuned tree hyperparameters; quantile crossing is removed by sorting. The 5th/95th percentiles form the 90% interval. A conformalized (CQR, Romano et al. 2019) version is computed from the last 5 training days for comparison.
+
+**Weather regimes** (`src/evaluation.py`). Each daylight target step is labelled by its clear-sky index kt = observed irradiation ÷ clear-sky irradiation (1-hour smoothed): clear (kt ≥ 0.8), overcast (kt < 0.4), partly cloudy otherwise. Used for evaluation only.
 
 ## Repository structure
 
 ```
 solar-power-forecast/
 ├── README.md
-├── LICENSE
+├── config.yaml                  # paths, split date, horizon, features, quantiles, regime thresholds
 ├── requirements.txt
-├── .gitignore
-├── config.yaml                        # paths, model hyperparameters, quantile list
-├── Makefile                           # convenience commands (make data / train / test / dashboard)
+├── Makefile                     # make all / test / dashboard
+├── .github/workflows/tests.yml  # CI: pytest on every push
 ├── data/
-│   ├── raw/                           # place the downloaded Kaggle CSVs here (gitignored)
-│   └── processed/                     # merged, cleaned modeling table (gitignored)
-├── notebooks/
-│   ├── 01_eda.ipynb                          # daily/seasonal patterns, irradiation vs. power, missingness
-│   ├── 02_feature_engineering.ipynb          # lags, rolling stats, time-of-day features
-│   ├── 03_baseline_and_point_forecast.ipynb  # persistence + linear regression + LightGBM + SHAP
-│   ├── 04_quantile_regression.ipynb          # pinball-loss quantile models, prediction intervals
-│   └── 05_calibration_and_error_analysis.ipynb   # empirical coverage, clear vs. cloudy error breakdown
+│   ├── raw/                     # the 4 Kaggle CSVs go here (gitignored)
+│   └── processed/               # merged tables + feature table (gitignored)
 ├── src/
-│   ├── __init__.py
-│   ├── utils.py                       # config loading, logging setup, shared paths
-│   ├── data_loader.py                 # loads + merges the Kaggle generation & weather CSVs
-│   ├── features.py                    # lag features, rolling stats, time features
-│   ├── baselines.py                   # persistence + linear regression baselines
-│   ├── train_point_model.py           # LightGBM point forecast + RandomizedSearchCV + SHAP
-│   ├── train_quantile_model.py        # LightGBM quantile/pinball-loss models
-│   └── evaluation.py                  # MAE/RMSE/R², empirical coverage, clear-vs-cloudy breakdown
+│   ├── utils.py                 # config, logging, paths, JSON helpers
+│   ├── data_loader.py           # load, fix dates, aggregate inverters, merge weather
+│   ├── features.py              # leakage-safe supervised table for the 1h-ahead forecast
+│   ├── baselines.py             # persistence, smart persistence, linear regression
+│   ├── train_point_model.py     # LightGBM + RandomizedSearchCV + SHAP
+│   ├── train_quantile_model.py  # LightGBM quantile models + CQR comparison
+│   ├── evaluation.py            # metrics, coverage, regimes, figures, metrics.json
+│   └── pipeline.py              # runs every step in order
 ├── app/
-│   └── dashboard.py                   # Streamlit demo
-├── tests/
-│   ├── test_features.py
-│   └── test_evaluation.py
-├── models/                            # saved trained models (gitignored)
+│   └── dashboard.py             # Streamlit + Plotly dashboard
+├── tests/                       # pytest unit tests (synthetic data)
+├── models/                      # trained models (gitignored)
 └── reports/
-    └── figures/                       # exported calibration + error plots
+    ├── metrics.json             # all headline numbers
+    ├── results.md               # results tables
+    ├── predictions.csv          # test-set forecasts + intervals (dashboard input)
+    ├── shap_importance.csv
+    ├── tuning.json
+    └── figures/
 ```
 
-> **Build status note:** this repo is scaffolded per the structure above. `config.yaml`, `src/utils.py`, and `src/data_loader.py` (data loading/merging) are implemented first, since every later step depends on having a clean modeling table. Feature engineering, modeling, evaluation, and the dashboard follow the week-by-week plan below and currently exist as placeholder stubs until their scheduled week.
+## Tech stack
 
-## Getting started
+- **Python 3.10+**, `pandas`, `numpy`
+- **Modeling:** `lightgbm` (point + quantile regression), `scikit-learn` (`RandomizedSearchCV`, `TimeSeriesSplit`, linear baseline)
+- **Explainability:** `shap`
+- **Visualisation / demo:** `matplotlib`, `plotly`, `streamlit`
+- **Quality:** `pytest`, GitHub Actions CI
+- No external APIs or secrets — fully reproducible offline once the dataset is downloaded.
 
-```bash
-# 1. Clone and enter the repo
-git clone https://github.com/<your-username>/solar-power-forecast.git
-cd solar-power-forecast
+## Limitations & what I'd add with more time
 
-# 2. Set up environment
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# 3. Get the data
-# Download "Solar Power Generation Data" from Kaggle:
-# https://www.kaggle.com/datasets/anikannal/solar-power-generation-data
-# and place the 4 CSVs (Plant_1_Generation_Data.csv, Plant_1_Weather_Sensor_Data.csv,
-# Plant_2_Generation_Data.csv, Plant_2_Weather_Sensor_Data.csv) into data/raw/
-
-# 4. Build the modeling table
-python -m src.data_loader
-
-# 5. Run feature engineering, training, and evaluation (as each is implemented)
-python -m src.features
-python -m src.train_point_model
-python -m src.train_quantile_model
-python -m src.evaluation
-
-# 6. Explore the demo
-streamlit run app/dashboard.py
-```
-
-## Methodology
-
-**Data.** [Solar Power Generation Data (Kaggle)](https://www.kaggle.com/datasets/anikannal/solar-power-generation-data) — 34 days of 15-minute-interval generation data from 22 inverters across two solar plants, paired with plant-level weather-sensor readings (ambient temperature, module temperature, irradiation). `src/data_loader.py` sums inverter-level `AC_POWER` to a single plant-level output series and merges it with the weather sensor readings on timestamp.
-
-**Features.** Lagged power output (previous timestep, previous hour), rolling means of irradiation and temperature, and time-of-day/time-of-year features (hour, day of year, encoded cyclically). Irradiation is the single strongest predictor of output and is also used directly to define the "clear vs. cloudy" split used in the error-by-condition analysis.
-
-**Point forecast.** LightGBM regression, tuned with `RandomizedSearchCV` over a small hyperparameter grid (number of leaves, learning rate, min data in leaf), evaluated with a **time-based** train/test split (never shuffled — the test period is strictly after the training period, matching how the model would actually be used). SHAP values are used to check that the model is relying on physically sensible features (irradiation, hour of day) rather than spurious ones.
-
-**Uncertainty via quantile regression.** A second set of LightGBM models is trained with the pinball/quantile loss (`objective="quantile"`), one model per quantile (5th, 50th, 95th at minimum — 10th/25th/75th/90th optionally, if time allows). The 5th and 95th percentile outputs together form a 90% prediction interval for every forecast.
-
-**Calibration.** The core check this project insists on: count, on the held-out test set, what fraction of actual outcomes fall inside the predicted 90% interval. If it's close to 90%, the model's uncertainty estimate is trustworthy; if it's far off (e.g. 70% or 99%), the interval is over- or under-confident, and that's reported honestly rather than hidden.
-
-**Error by weather condition.** Test-set days are split into clear vs. cloudy/variable buckets using the irradiation column, and MAE is computed separately for each — because a single blended accuracy number hides exactly the operational failure mode (cloudy-day unpredictability) that motivates the whole project.
-
-## What I'd add with more time
-
-- Multi-plant generalization (train on Plant 1, test on Plant 2) to check whether the model transfers across sites.
-- A learned weather-regime classifier instead of a simple irradiation threshold for the clear/cloudy split.
-- Comparing quantile regression against a second uncertainty method (e.g. a small bootstrap ensemble) to see if they agree.
-- Deploying the Streamlit demo publicly (Streamlit Community Cloud) for a shareable CV link.
-
-## Development timeline
-
-| Week | Focus |
-|---|---|
-| 1 | Get the dataset, build the merged modeling table, EDA |
-| 2 | Feature engineering (lags, rolling stats, time features), baseline models |
-| 3 | LightGBM point forecast, `RandomizedSearchCV` tuning, SHAP |
-| 4 | Quantile regression — build 90% prediction intervals |
-| 5 | Calibration check (empirical coverage) + weather-condition error breakdown |
-| 6 | Streamlit dashboard, `pytest` tests, README/results polish |
-| 7 *(buffer)* | Deploy demo, clean up repo, finalize CV bullet with real numbers |
+- **Small test window.** 7 test days (703 daylight forecasts) — enough to compare models, but every number above carries real sampling noise. A rolling-origin backtest over the whole period would give tighter estimates.
+- **Regime-aware intervals.** Coverage falls to 78% under overcast skies. Conditioning the conformal correction on recent cloudiness (or training regime-specific quantile models) is the natural fix.
+- **No weather forecast input.** A production system would add numerical weather prediction (cloud cover / irradiance forecasts); here the model only knows the past.
+- **Cross-plant generalisation.** Train on Plant 1, test on Plant 2, to see whether the model transfers to a new site.
+- **Deploy the dashboard** on Streamlit Community Cloud for a public link.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
-
----
-
-*Portfolio project demonstrating applied ML for energy forecasting: point prediction, honest uncertainty quantification via quantile regression, and calibration validation — scoped to be fully explainable end-to-end in an interview.*
+MIT — see [LICENSE](LICENSE). The dataset is not redistributed here; download it from Kaggle.

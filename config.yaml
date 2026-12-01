@@ -9,11 +9,13 @@ paths:
   raw_dir: "data/raw"
   processed_dir: "data/processed"
   model_dir: "models"
+  reports_dir: "reports"
   figures_dir: "reports/figures"
 
 # Raw filenames expected in data/raw/, as downloaded from:
 # https://www.kaggle.com/datasets/anikannal/solar-power-generation-data
 data:
+  n_inverters_per_plant: 22      # used to rescale timestamps where some inverters didn't report
   plants:
     - name: plant_1
       generation_file: "Plant_1_Generation_Data.csv"
@@ -21,24 +23,44 @@ data:
     - name: plant_2
       generation_file: "Plant_2_Generation_Data.csv"
       weather_file: "Plant_2_Weather_Sensor_Data.csv"
-  # Which plant to use for the main train/test pipeline (the other can be used
-  # later for a cross-plant generalization check — see README > What I'd add).
-  primary_plant: plant_1
-  train_test_split_date: "2020-06-11"   # everything before = train, after = test
+  # Time-based split — never shuffled. Everything strictly before this date is
+  # training data; the 7 days from this date onwards are the held-out test set.
+  train_test_split_date: "2020-06-11"
+
+forecast:
+  horizon_steps: 4               # 4 x 15 min = 1-hour-ahead forecast
 
 features:
-  lag_steps: [1, 4, 96]          # in units of 15-min timesteps (96 * 15min = 24h)
+  lag_steps: [0, 1, 2, 4, 8, 96] # in 15-min steps; 0 = value at forecast origin, 96 = same time yesterday
   rolling_windows_steps: [4, 12] # 1h, 3h
+  clear_sky_quantile: 0.95       # per-time-of-day quantile of the TRAINING data used as the clear-sky profile
 
 model:
   point_forecast:
     algorithm: lightgbm
-    objective: regression
+    search_iterations: 40        # RandomizedSearchCV n_iter
+    cv_splits: 4                 # TimeSeriesSplit folds (expanding window, no shuffling)
   quantile_regression:
     algorithm: lightgbm
     objective: quantile
-    quantiles: [0.05, 0.50, 0.95]   # extend to [0.05, 0.10, 0.25, 0.5, 0.75, 0.90, 0.95] if time allows
+    quantiles: [0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]
+    # The quantile models are fit on the training period minus its last
+    # `calibration_days`. Those held-out days are used to build a second,
+    # conformalized (CQR) version of every interval for comparison.
+    calibration_days: 5
+    # Which intervals the dashboard / headline metrics use: "quantile" (raw
+    # LightGBM quantile regression) or "conformal" (CQR-adjusted).
+    primary_interval_method: quantile
 
 evaluation:
   target_interval_coverage: 0.90
-  clear_sky_irradiation_threshold: 0.6   # normalized irradiation >= this -> "clear", else "cloudy"
+  # A timestep counts as "daylight" if the training clear-sky power profile at
+  # the target time is above this fraction of capacity. Metrics are reported on
+  # daylight steps, since night-time output is trivially zero.
+  daylight_min_clear_sky: 0.01
+  # Weather regime of each daylight target step, from the irradiation clear-sky
+  # index kt = IRRADIATION / clear-sky IRRADIATION (smoothed over 1h).
+  regimes:
+    clear_min_kt: 0.80           # kt >= 0.80            -> clear
+    overcast_max_kt: 0.40        # kt <  0.40            -> overcast; otherwise partly cloudy
+    min_clear_sky_irradiation: 0.10   # skip regime labelling near sunrise/sunset where kt is unstable
