@@ -1,0 +1,28 @@
+{
+  "quantiles": [
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    0.9,
+    0.95
+  ],
+  "primary_interval_method": "quantile",
+  "fit_rows": 2163,
+  "calibration_rows": 505,
+  "conformal_adjustments": {
+    "0.90": {
+      "adjustment_pct_of_capacity": 3.2012251206288864,
+      "calibration_coverage_before": 0.8594059405940594
+    },
+    "0.80": {
+      "adjustment_pct_of_capacity": 0.5005619490847435,
+      "calibration_coverage_before": 0.7702970297029703
+    },
+    "0.50": {
+      "adjustment_pct_of_capacity": 0.26614346012112655,
+      "calibration_coverage_before": 0.47128712871287126
+    }
+  }
+}

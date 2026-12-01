@@ -22,9 +22,9 @@ models/*.pkl
 models/*.txt
 models/*.joblib
 
-# Generated figures
-reports/figures/*
-!reports/figures/.gitkeep
+# Note: reports/ (metrics, test-set predictions, figures) IS committed on purpose,
+# so the README figures render on GitHub and the Streamlit dashboard runs
+# without re-downloading the data or retraining.
 
 # OS / editor
 .DS_Store
