@@ -5,6 +5,9 @@
 [![tests](https://github.com/seri552003/solar-power-forecast/actions/workflows/tests.yml/badge.svg)](https://github.com/seri552003/solar-power-forecast/actions/workflows/tests.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://solar-power-forecast-ld4crmsgwocmhysfaqu85s.streamlit.app/)
+
+**🚀 Live dashboard: [solar-power-forecast-ld4crmsgwocmhysfaqu85s.streamlit.app](https://solar-power-forecast-ld4crmsgwocmhysfaqu85s.streamlit.app/)**
 
 ![1-hour-ahead forecast with 90% prediction interval on the held-out test week](reports/figures/forecast_vs_actual.png)
 
@@ -100,6 +103,10 @@ The raw LightGBM quantile intervals are well calibrated at every level (within 2
 <br clear="right"/>
 
 ## Interactive dashboard
+
+**Try it live:** https://solar-power-forecast-ld4crmsgwocmhysfaqu85s.streamlit.app/
+
+Or run it locally:
 
 ```bash
 streamlit run app/dashboard.py
@@ -206,7 +213,6 @@ solar-power-forecast/
 - **Regime-aware intervals.** Coverage falls to 78% under overcast skies. Conditioning the conformal correction on recent cloudiness (or training regime-specific quantile models) is the natural fix.
 - **No weather forecast input.** A production system would add numerical weather prediction (cloud cover / irradiance forecasts); here the model only knows the past.
 - **Cross-plant generalisation.** Train on Plant 1, test on Plant 2, to see whether the model transfers to a new site.
-- **Deploy the dashboard** on Streamlit Community Cloud for a public link.
 
 ## License
 
